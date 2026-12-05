@@ -1,0 +1,6 @@
+target/
+fixtures/oz-rwa/target/
+.stellar/
+.env
+*.log
+.DS_Store

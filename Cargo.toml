@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+# The two Clawmark contracts and the small library they share.
+# The OpenZeppelin RWA test fixtures live in their own workspace under
+# fixtures/oz-rwa, because OpenZeppelin's crates pin an older soroban-sdk.
+members = ["crates/*", "contracts/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/clawmarkhq/clawmark-contracts"
+
+[workspace.dependencies]
+soroban-sdk = "30.0.0"
+clawmark-token-iface = { path = "crates/token-iface" }
+
+# Small, deterministic wasm builds. These settings follow the Stellar docs'
+# recommended release profile for contracts.
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
+
+[profile.release-with-logs]
+inherits = "release"
+debug-assertions = true

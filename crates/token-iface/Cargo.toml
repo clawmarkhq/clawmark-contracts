@@ -1,0 +1,16 @@
+[package]
+name = "clawmark-token-iface"
+description = "Token kinds and the OpenZeppelin RWA client interface shared by the Clawmark contracts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# A plain Rust library (rlib). It is compiled into each contract that uses it;
+# it is never deployed on its own.
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
