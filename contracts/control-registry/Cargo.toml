@@ -1,0 +1,19 @@
+[package]
+name = "clawmark-control-registry"
+description = "Runs freeze, unfreeze and seize control tests against a test holder and records the checked results on chain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+clawmark-token-iface = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
