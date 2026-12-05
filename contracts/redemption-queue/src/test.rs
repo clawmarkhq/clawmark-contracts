@@ -1,0 +1,428 @@
+//! Tests for the redemption queue.
+//!
+//! They run against two real token implementations:
+//! - a Stellar Asset Contract, created by the test environment with the
+//!   issuer flags a regulated stablecoin would use, and
+//! - the OpenZeppelin RWA token fixture, loaded from its compiled wasm.
+//!
+//! Run `scripts/build-fixtures.sh` first if `fixtures/wasm/` is empty.
+
+#![cfg(test)]
+extern crate std;
+
+use soroban_sdk::{
+    symbol_short,
+    testutils::{Address as _, IssuerFlags, Ledger},
+    token::{StellarAssetClient, TokenClient},
+    Address, BytesN, Env, String,
+};
+
+use crate::{
+    AssetKind, QueueError, RedemptionPolicy, RedemptionQueue, RedemptionQueueClient, Status,
+};
+
+/// Contracts compiled from `fixtures/oz-rwa`. `contractimport!` reads the
+/// wasm at compile time and generates a client type for each.
+mod rwa_token {
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_token.wasm");
+}
+mod rwa_compliance {
+    soroban_sdk::contractimport!(
+        file = "../../fixtures/wasm/clawmark_fixture_rwa_compliance.wasm"
+    );
+}
+mod rwa_verifier {
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_verifier.wasm");
+}
+
+const ACK: u64 = 3_600; // 1 hour to respond
+const SETTLE: u64 = 86_400; // 1 day to settle
+
+fn policy(env: &Env) -> RedemptionPolicy {
+    RedemptionPolicy {
+        ack_window_secs: ACK,
+        settle_window_secs: SETTLE,
+        fee_bps: 10,
+        min_amount: 100,
+        policy_hash: BytesN::from_array(env, &[7; 32]),
+    }
+}
+
+fn hash(env: &Env, byte: u8) -> BytesN<32> {
+    BytesN::from_array(env, &[byte; 32])
+}
+
+/// Everything a test needs, built around a classic asset.
+struct SacSetup<'a> {
+    env: Env,
+    queue: RedemptionQueueClient<'a>,
+    asset: Address,
+    token: TokenClient<'a>,
+    admin: Address,
+    operator: Address,
+    holder: Address,
+}
+
+fn setup_sac<'a>() -> SacSetup<'a> {
+    let env = Env::default();
+    // Accept every `require_auth` so tests can focus on behavior. The auth
+    // tests below check who was asked to sign.
+    env.mock_all_auths();
+    env.ledger().set_timestamp(1_000_000);
+
+    let issuer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(issuer.clone());
+    // The flags a regulated issuer sets: holders need approval, approval can
+    // be revoked (freeze), and balances can be clawed back.
+    sac.issuer().set_flag(IssuerFlags::RequiredFlag);
+    sac.issuer().set_flag(IssuerFlags::RevocableFlag);
+    sac.issuer().set_flag(IssuerFlags::ClawbackEnabledFlag);
+    let asset = sac.address();
+    let sac_admin = StellarAssetClient::new(&env, &asset);
+
+    let admin = Address::generate(&env);
+    let operator = Address::generate(&env);
+    let holder = Address::generate(&env);
+
+    let queue_id = env.register(RedemptionQueue, (admin.clone(),));
+    let queue = RedemptionQueueClient::new(&env, &queue_id);
+
+    // AUTH_REQUIRED: both the holder and the queue need the issuer's approval
+    // before they can hold the asset.
+    sac_admin.set_authorized(&holder, &true);
+    sac_admin.set_authorized(&queue_id, &true);
+    sac_admin.mint(&holder, &10_000);
+
+    queue.set_operator(&operator, &true);
+    queue.register_asset(&asset, &AssetKind::StellarAsset, &policy(&env));
+
+    SacSetup {
+        token: TokenClient::new(&env, &asset),
+        env,
+        queue,
+        asset,
+        admin,
+        operator,
+        holder,
+    }
+}
+
+#[test]
+fn request_escrows_tokens_and_fixes_deadlines() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    assert_eq!(id, 1);
+    assert_eq!(s.token.balance(&s.holder), 9_000);
+    assert_eq!(s.token.balance(&s.queue.address), 1_000);
+
+    let r = s.queue.get_request(&id).unwrap();
+    assert_eq!(r.status, Status::Requested);
+    assert_eq!(r.ack_deadline, 1_000_000 + ACK);
+    assert_eq!(r.settle_deadline, 1_000_000 + SETTLE);
+
+    let stats = s.queue.stats(&s.asset);
+    assert_eq!(stats.requested, 1);
+    assert_eq!(stats.escrowed, 1_000);
+}
+
+#[test]
+fn settle_burns_escrow_and_records_timing() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    s.env.ledger().set_timestamp(1_000_000 + 600);
+    s.queue.accept(&s.operator, &id);
+    s.env.ledger().set_timestamp(1_000_000 + 7_200);
+    s.queue
+        .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+
+    // The escrow is gone, not sent anywhere: supply went down.
+    assert_eq!(s.token.balance(&s.queue.address), 0);
+    assert_eq!(s.token.balance(&s.holder), 9_000);
+
+    let r = s.queue.get_request(&id).unwrap();
+    assert_eq!(r.status, Status::Settled);
+    assert_eq!(r.accepted_at, 1_000_600);
+    assert_eq!(r.closed_at, 1_007_200);
+    assert_eq!(r.cash_ref_hash, Some(hash(&s.env, 9)));
+    assert!(!r.breached);
+
+    let stats = s.queue.stats(&s.asset);
+    assert_eq!(stats.settled, 1);
+    assert_eq!(stats.escrowed, 0);
+    assert_eq!(stats.settled_amount, 1_000);
+    assert_eq!(stats.total_settle_secs, 7_200);
+    assert_eq!(stats.max_settle_secs, 7_200);
+}
+
+#[test]
+fn late_settlement_counts_one_breach() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.accept(&s.operator, &id);
+
+    // A watchdog flags the request after the deadline...
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 1);
+    s.queue.flag_overdue(&id);
+    // ...and the issuer settles even later. Still one breach, not two.
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 500);
+    s.queue
+        .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+
+    let r = s.queue.get_request(&id).unwrap();
+    assert!(r.breached);
+    assert_eq!(s.queue.stats(&s.asset).breached, 1);
+}
+
+#[test]
+fn flag_overdue_too_early_fails() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let result = s.queue.try_flag_overdue(&id);
+    assert_eq!(result, Err(Ok(QueueError::NotOverdue.into())));
+}
+
+#[test]
+fn holder_can_cancel_before_acceptance_only() {
+    let s = setup_sac();
+    let first = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.cancel(&s.holder, &first);
+    assert_eq!(s.token.balance(&s.holder), 10_000);
+    assert_eq!(s.queue.get_request(&first).unwrap().status, Status::Cancelled);
+
+    let second = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.accept(&s.operator, &second);
+    let result = s.queue.try_cancel(&s.holder, &second);
+    assert_eq!(result, Err(Ok(QueueError::InvalidStatus.into())));
+}
+
+#[test]
+fn reclaim_only_after_ack_deadline() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    let early = s.queue.try_reclaim(&s.holder, &id);
+    assert_eq!(early, Err(Ok(QueueError::AckWindowOpen.into())));
+
+    s.env.ledger().set_timestamp(1_000_000 + ACK + 1);
+    s.queue.reclaim(&s.holder, &id);
+    assert_eq!(s.token.balance(&s.holder), 10_000);
+    assert_eq!(s.queue.stats(&s.asset).reclaimed, 1);
+}
+
+#[test]
+fn reject_returns_tokens_with_reason() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.reject(&s.operator, &id, &symbol_short!("kyc"));
+
+    assert_eq!(s.token.balance(&s.holder), 10_000);
+    let r = s.queue.get_request(&id).unwrap();
+    assert_eq!(r.status, Status::Rejected);
+    assert_eq!(r.reason, Some(symbol_short!("kyc")));
+}
+
+#[test]
+fn admin_seize_burns_escrow_without_refund() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.seize(&id, &hash(&s.env, 4));
+
+    assert_eq!(s.token.balance(&s.queue.address), 0);
+    assert_eq!(s.token.balance(&s.holder), 9_000);
+    assert_eq!(s.queue.get_request(&id).unwrap().status, Status::Seized);
+    assert_eq!(s.queue.stats(&s.asset).seized, 1);
+}
+
+#[test]
+fn non_operator_cannot_settle() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let stranger = Address::generate(&s.env);
+    let result = s
+        .queue
+        .try_settle(&stranger, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+    assert_eq!(result, Err(Ok(QueueError::NotOperator.into())));
+}
+
+#[test]
+fn minimum_and_disabled_assets_are_enforced() {
+    let s = setup_sac();
+    let small = s.queue.try_request(&s.holder, &s.asset, &99, &hash(&s.env, 1));
+    assert_eq!(small, Err(Ok(QueueError::AmountBelowMinimum.into())));
+
+    s.queue.set_asset_enabled(&s.asset, &false);
+    let off = s
+        .queue
+        .try_request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    assert_eq!(off, Err(Ok(QueueError::AssetDisabled.into())));
+}
+
+#[test]
+fn invalid_policy_is_rejected() {
+    let s = setup_sac();
+    let mut bad = policy(&s.env);
+    bad.settle_window_secs = bad.ack_window_secs - 1;
+    let result = s.queue.try_update_policy(&s.asset, &bad);
+    assert_eq!(result, Err(Ok(QueueError::InvalidPolicy.into())));
+}
+
+#[test]
+fn policy_update_keeps_open_deadlines() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let mut longer = policy(&s.env);
+    longer.settle_window_secs = SETTLE * 10;
+    s.queue.update_policy(&s.asset, &longer);
+
+    let r = s.queue.get_request(&id).unwrap();
+    assert_eq!(r.settle_deadline, 1_000_000 + SETTLE);
+}
+
+#[test]
+fn request_requires_the_holders_signature() {
+    let s = setup_sac();
+    s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    // The last call's auth tree: the holder signed `request`, and that
+    // signature also covered the token transfer into escrow.
+    let auths = s.env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, s.holder);
+}
+
+#[test]
+fn frozen_queue_balance_blocks_escrow() {
+    // If the issuer has not authorized the queue under AUTH_REQUIRED, the
+    // escrow transfer fails and no request is created.
+    let env = Env::default();
+    env.mock_all_auths();
+    let issuer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(issuer);
+    sac.issuer().set_flag(IssuerFlags::RequiredFlag);
+    sac.issuer().set_flag(IssuerFlags::RevocableFlag);
+    let asset = sac.address();
+    let holder = Address::generate(&env);
+    StellarAssetClient::new(&env, &asset).set_authorized(&holder, &true);
+    StellarAssetClient::new(&env, &asset).mint(&holder, &5_000);
+
+    let admin = Address::generate(&env);
+    let queue = RedemptionQueueClient::new(&env, &env.register(RedemptionQueue, (admin,)));
+    queue.register_asset(&asset, &AssetKind::StellarAsset, &policy(&env));
+
+    let result = queue.try_request(&holder, &asset, &1_000, &hash(&env, 1));
+    assert!(result.is_err());
+    assert_eq!(queue.next_id(), 1);
+}
+
+#[test]
+fn transfer_admin_needs_both_signatures() {
+    let s = setup_sac();
+    let new_admin = Address::generate(&s.env);
+    s.queue.transfer_admin(&new_admin);
+    // `env.auths()` describes the most recent call, so read it before
+    // making any other call.
+    let signers: std::vec::Vec<Address> = s.env.auths().into_iter().map(|a| a.0).collect();
+    assert!(signers.contains(&s.admin));
+    assert!(signers.contains(&new_admin));
+    assert_eq!(s.queue.admin(), new_admin);
+}
+
+// -------------------------------------------------------------------------
+// OpenZeppelin RWA token
+// -------------------------------------------------------------------------
+
+#[test]
+fn rwa_request_and_settle_burns_through_burner_role() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(2_000_000);
+
+    let admin = Address::generate(&env);
+    let manager = Address::generate(&env);
+    let holder = Address::generate(&env);
+    let operator = Address::generate(&env);
+
+    // The token's two helpers: compliance (no modules) and an allowlist
+    // identity verifier.
+    let compliance_id = env.register(rwa_compliance::WASM, (admin.clone(),));
+    let verifier_id = env.register(rwa_verifier::WASM, (admin.clone(),));
+    let token_id = env.register(
+        rwa_token::WASM,
+        (
+            String::from_str(&env, "Clawmark Test Fund"),
+            String::from_str(&env, "CMFUND"),
+            7u32,
+            admin.clone(),
+            manager.clone(),
+            compliance_id.clone(),
+            verifier_id.clone(),
+        ),
+    );
+    let compliance = rwa_compliance::Client::new(&env, &compliance_id);
+    let verifier = rwa_verifier::Client::new(&env, &verifier_id);
+    let rwa = rwa_token::Client::new(&env, &token_id);
+    compliance.bind_token(&token_id, &admin);
+
+    let queue_id = env.register(RedemptionQueue, (admin.clone(),));
+    let queue = RedemptionQueueClient::new(&env, &queue_id);
+    queue.set_operator(&operator, &true);
+    queue.register_asset(&token_id, &AssetKind::OzRwa, &policy(&env));
+
+    // The issuer verifies the holder and the queue, and gives the queue the
+    // burner role so it can burn its own escrow on settlement.
+    verifier.set_allowed(&holder, &true);
+    verifier.set_allowed(&queue_id, &true);
+    rwa.grant_role(&queue_id, &soroban_sdk::Symbol::new(&env, "burner"), &admin);
+    rwa.mint(&holder, &5_000, &manager);
+
+    let id = queue.request(&holder, &token_id, &2_000, &hash(&env, 1));
+    assert_eq!(rwa.balance(&queue_id), 2_000);
+    assert_eq!(rwa.total_supply(), 5_000);
+
+    env.ledger().set_timestamp(2_000_000 + 1_800);
+    queue.settle(&operator, &id, &hash(&env, 9), &symbol_short!("sepa"));
+
+    assert_eq!(rwa.balance(&queue_id), 0);
+    assert_eq!(rwa.total_supply(), 3_000);
+    let r = queue.get_request(&id).unwrap();
+    assert_eq!(r.status, Status::Settled);
+    assert_eq!(queue.stats(&token_id).total_settle_secs, 1_800);
+}
+
+#[test]
+fn rwa_escrow_needs_a_verified_queue() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let manager = Address::generate(&env);
+    let holder = Address::generate(&env);
+
+    let compliance_id = env.register(rwa_compliance::WASM, (admin.clone(),));
+    let verifier_id = env.register(rwa_verifier::WASM, (admin.clone(),));
+    let token_id = env.register(
+        rwa_token::WASM,
+        (
+            String::from_str(&env, "Clawmark Test Fund"),
+            String::from_str(&env, "CMFUND"),
+            7u32,
+            admin.clone(),
+            manager.clone(),
+            compliance_id.clone(),
+            verifier_id.clone(),
+        ),
+    );
+    rwa_compliance::Client::new(&env, &compliance_id).bind_token(&token_id, &admin);
+    let verifier = rwa_verifier::Client::new(&env, &verifier_id);
+    verifier.set_allowed(&holder, &true);
+    rwa_token::Client::new(&env, &token_id).mint(&holder, &5_000, &manager);
+
+    let queue_id = env.register(RedemptionQueue, (admin.clone(),));
+    let queue = RedemptionQueueClient::new(&env, &queue_id);
+    queue.register_asset(&token_id, &AssetKind::OzRwa, &policy(&env));
+
+    // The queue is not on the token's identity allowlist, so the token
+    // refuses to deliver to it.
+    let result = queue.try_request(&holder, &token_id, &1_000, &hash(&env, 1));
+    assert!(result.is_err());
+}

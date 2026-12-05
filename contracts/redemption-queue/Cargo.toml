@@ -1,0 +1,20 @@
+[package]
+name = "clawmark-redemption-queue"
+description = "On-chain redemption queue for regulated Stellar assets: escrow, deadlines, burn on settlement"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# cdylib = the .wasm file that gets deployed. rlib lets the tests link it.
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+clawmark-token-iface = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
