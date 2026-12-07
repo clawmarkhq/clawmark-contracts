@@ -42,7 +42,9 @@ pub enum DataKey {
 // ----- instance storage -----
 
 pub fn extend_instance(env: &Env) {
-    env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 pub fn get_admin(env: &Env) -> Address {

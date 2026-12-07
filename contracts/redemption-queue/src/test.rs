@@ -27,9 +27,7 @@ mod rwa_token {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_token.wasm");
 }
 mod rwa_compliance {
-    soroban_sdk::contractimport!(
-        file = "../../fixtures/wasm/clawmark_fixture_rwa_compliance.wasm"
-    );
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_compliance.wasm");
 }
 mod rwa_verifier {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_verifier.wasm");
@@ -110,7 +108,9 @@ fn setup_sac<'a>() -> SacSetup<'a> {
 #[test]
 fn request_escrows_tokens_and_fixes_deadlines() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
 
     assert_eq!(id, 1);
     assert_eq!(s.token.balance(&s.holder), 9_000);
@@ -129,7 +129,9 @@ fn request_escrows_tokens_and_fixes_deadlines() {
 #[test]
 fn settle_burns_escrow_and_records_timing() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
 
     s.env.ledger().set_timestamp(1_000_000 + 600);
     s.queue.accept(&s.operator, &id);
@@ -159,7 +161,9 @@ fn settle_burns_escrow_and_records_timing() {
 #[test]
 fn late_settlement_counts_one_breach() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue.accept(&s.operator, &id);
 
     // A watchdog flags the request after the deadline...
@@ -178,7 +182,9 @@ fn late_settlement_counts_one_breach() {
 #[test]
 fn flag_overdue_too_early_fails() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     let result = s.queue.try_flag_overdue(&id);
     assert_eq!(result, Err(Ok(QueueError::NotOverdue.into())));
 }
@@ -186,12 +192,19 @@ fn flag_overdue_too_early_fails() {
 #[test]
 fn holder_can_cancel_before_acceptance_only() {
     let s = setup_sac();
-    let first = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let first = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue.cancel(&s.holder, &first);
     assert_eq!(s.token.balance(&s.holder), 10_000);
-    assert_eq!(s.queue.get_request(&first).unwrap().status, Status::Cancelled);
+    assert_eq!(
+        s.queue.get_request(&first).unwrap().status,
+        Status::Cancelled
+    );
 
-    let second = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let second = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue.accept(&s.operator, &second);
     let result = s.queue.try_cancel(&s.holder, &second);
     assert_eq!(result, Err(Ok(QueueError::InvalidStatus.into())));
@@ -200,7 +213,9 @@ fn holder_can_cancel_before_acceptance_only() {
 #[test]
 fn reclaim_only_after_ack_deadline() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
 
     let early = s.queue.try_reclaim(&s.holder, &id);
     assert_eq!(early, Err(Ok(QueueError::AckWindowOpen.into())));
@@ -214,7 +229,9 @@ fn reclaim_only_after_ack_deadline() {
 #[test]
 fn reject_returns_tokens_with_reason() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue.reject(&s.operator, &id, &symbol_short!("kyc"));
 
     assert_eq!(s.token.balance(&s.holder), 10_000);
@@ -226,7 +243,9 @@ fn reject_returns_tokens_with_reason() {
 #[test]
 fn admin_seize_burns_escrow_without_refund() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue.seize(&id, &hash(&s.env, 4));
 
     assert_eq!(s.token.balance(&s.queue.address), 0);
@@ -238,7 +257,9 @@ fn admin_seize_burns_escrow_without_refund() {
 #[test]
 fn non_operator_cannot_settle() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     let stranger = Address::generate(&s.env);
     let result = s
         .queue
@@ -249,7 +270,9 @@ fn non_operator_cannot_settle() {
 #[test]
 fn minimum_and_disabled_assets_are_enforced() {
     let s = setup_sac();
-    let small = s.queue.try_request(&s.holder, &s.asset, &99, &hash(&s.env, 1));
+    let small = s
+        .queue
+        .try_request(&s.holder, &s.asset, &99, &hash(&s.env, 1));
     assert_eq!(small, Err(Ok(QueueError::AmountBelowMinimum.into())));
 
     s.queue.set_asset_enabled(&s.asset, &false);
@@ -271,7 +294,9 @@ fn invalid_policy_is_rejected() {
 #[test]
 fn policy_update_keeps_open_deadlines() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     let mut longer = policy(&s.env);
     longer.settle_window_secs = SETTLE * 10;
     s.queue.update_policy(&s.asset, &longer);
@@ -283,7 +308,8 @@ fn policy_update_keeps_open_deadlines() {
 #[test]
 fn request_requires_the_holders_signature() {
     let s = setup_sac();
-    s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     // The last call's auth tree: the holder signed `request`, and that
     // signature also covered the token transfer into escrow.
     let auths = s.env.auths();
@@ -436,7 +462,9 @@ fn rwa_escrow_needs_a_verified_queue() {
 #[test]
 fn reclaim_exactly_at_ack_deadline_is_still_too_early() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
 
     // At the deadline the issuer still has time to respond.
     s.env.ledger().set_timestamp(1_000_000 + ACK);
@@ -452,7 +480,9 @@ fn reclaim_exactly_at_ack_deadline_is_still_too_early() {
 #[test]
 fn accepted_request_cannot_be_reclaimed_even_after_ack_deadline() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue.accept(&s.operator, &id);
 
     // Once accepted, the issuer has answered; reclaim is no longer an option.
@@ -464,7 +494,9 @@ fn accepted_request_cannot_be_reclaimed_even_after_ack_deadline() {
 #[test]
 fn flag_overdue_exactly_at_settle_deadline_is_too_early() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
 
     s.env.ledger().set_timestamp(1_000_000 + SETTLE);
     let at = s.queue.try_flag_overdue(&id);
@@ -478,7 +510,9 @@ fn flag_overdue_exactly_at_settle_deadline_is_too_early() {
 #[test]
 fn settling_exactly_at_the_deadline_is_on_time() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
 
     s.env.ledger().set_timestamp(1_000_000 + SETTLE);
     s.queue
@@ -498,7 +532,9 @@ fn settling_exactly_at_the_deadline_is_on_time() {
 #[test]
 fn only_the_holder_can_cancel_their_request() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     let someone_else = Address::generate(&s.env);
 
     let result = s.queue.try_cancel(&someone_else, &id);
@@ -518,7 +554,9 @@ fn unknown_request_id_is_reported() {
 #[test]
 fn a_closed_request_cannot_be_settled_or_flagged_again() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.queue
         .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
 
@@ -537,7 +575,9 @@ fn a_closed_request_cannot_be_settled_or_flagged_again() {
 #[test]
 fn overdue_flag_is_recorded_once() {
     let s = setup_sac();
-    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
     s.env.ledger().set_timestamp(1_000_000 + SETTLE + 1);
     s.queue.flag_overdue(&id);
 

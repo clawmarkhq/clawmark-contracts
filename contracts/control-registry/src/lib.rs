@@ -124,7 +124,15 @@ impl ControlRegistry {
     ) -> u64 {
         let authorizer = StellarAssetClient::new(&env, &asset).admin();
         Self::require_run_auth(&env, &attester, &authorizer, &holder, amount);
-        Self::run(&env, attester, asset, AssetKind::StellarAsset, holder, authorizer, amount)
+        Self::run(
+            &env,
+            attester,
+            asset,
+            AssetKind::StellarAsset,
+            holder,
+            authorizer,
+            amount,
+        )
     }
 
     /// Runs freeze, unfreeze and seize against `holder` on an OpenZeppelin
@@ -142,7 +150,15 @@ impl ControlRegistry {
         amount: i128,
     ) -> u64 {
         Self::require_run_auth(&env, &attester, &operator, &holder, amount);
-        Self::run(&env, attester, asset, AssetKind::OzRwa, holder, operator, amount)
+        Self::run(
+            &env,
+            attester,
+            asset,
+            AssetKind::OzRwa,
+            holder,
+            operator,
+            amount,
+        )
     }
 
     /// Attaches the hash and location of the signed evidence pack to a run.
@@ -269,7 +285,9 @@ impl ControlRegistry {
 
         let id: u64 = env.storage().instance().get(&DataKey::NextId).unwrap_or(1);
         env.storage().instance().set(&DataKey::NextId, &(id + 1));
-        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
 
         let run = ControlRun {
             id,
@@ -338,7 +356,9 @@ impl ControlRegistry {
 // - `Err(Err(_))`        the error itself could not be decoded.
 // `outcome` folds that into "did it work?" plus an error code for the record.
 
-fn outcome<T, E>(result: Result<Result<T, ConversionError>, Result<soroban_sdk::Error, E>>) -> (bool, u32) {
+fn outcome<T, E>(
+    result: Result<Result<T, ConversionError>, Result<soroban_sdk::Error, E>>,
+) -> (bool, u32) {
     match result {
         Ok(Ok(_)) => (true, 0),
         Err(Ok(error)) => (false, error.get_code()),
@@ -390,7 +410,8 @@ fn seize(
 /// token could not answer (for example: no trustline for this asset).
 fn read_frozen(env: &Env, kind: AssetKind, asset: &Address, holder: &Address) -> Option<bool> {
     match kind {
-        AssetKind::StellarAsset => match StellarAssetClient::new(env, asset).try_authorized(holder) {
+        AssetKind::StellarAsset => match StellarAssetClient::new(env, asset).try_authorized(holder)
+        {
             Ok(Ok(authorized)) => Some(!authorized),
             _ => None,
         },

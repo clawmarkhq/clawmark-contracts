@@ -33,9 +33,7 @@ pub use clawmark_token_iface::AssetKind;
 pub use errors::QueueError;
 pub use types::{AssetConfig, AssetStats, RedemptionPolicy, RedemptionRequest, Status};
 
-use soroban_sdk::{
-    contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol, Vec,
-};
+use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol, Vec};
 
 use events::*;
 

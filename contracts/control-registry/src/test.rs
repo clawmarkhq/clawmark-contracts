@@ -16,9 +16,7 @@ mod rwa_token {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_token.wasm");
 }
 mod rwa_compliance {
-    soroban_sdk::contractimport!(
-        file = "../../fixtures/wasm/clawmark_fixture_rwa_compliance.wasm"
-    );
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_compliance.wasm");
 }
 mod rwa_verifier {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_verifier.wasm");
@@ -28,7 +26,14 @@ mod rwa_verifier {
 /// and a registry. Returns (env, registry, asset, sac_admin, holder, attester).
 fn setup_sac<'a>(
     flags: &[IssuerFlags],
-) -> (Env, ControlRegistryClient<'a>, Address, Address, Address, Address) {
+) -> (
+    Env,
+    ControlRegistryClient<'a>,
+    Address,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -129,7 +134,10 @@ fn evidence_is_write_once() {
     assert_eq!(auths[0].0, attester);
 
     let again = registry.try_attach_evidence(&id, &BytesN::from_array(&env, &[2; 32]), &uri);
-    assert_eq!(again, Err(Ok(RegistryError::EvidenceAlreadyAttached.into())));
+    assert_eq!(
+        again,
+        Err(Ok(RegistryError::EvidenceAlreadyAttached.into()))
+    );
     assert_eq!(registry.get_run(&id).unwrap().evidence_hash, Some(first));
 }
 
@@ -150,7 +158,14 @@ fn zero_amount_is_rejected() {
 // ----- OpenZeppelin RWA -----
 
 /// Returns (env, registry, token, manager, holder, attester).
-fn setup_rwa<'a>() -> (Env, ControlRegistryClient<'a>, Address, Address, Address, Address) {
+fn setup_rwa<'a>() -> (
+    Env,
+    ControlRegistryClient<'a>,
+    Address,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
