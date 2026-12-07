@@ -97,6 +97,11 @@ Each token call uses a `try_` variant. If a control fails, for example because t
 - RWA tokens replace SEP-41 `burn` with `burn(user, amount, operator)`. The issuer must grant the queue whichever role the token puts on `burn`. In the fixture that role is `burner`, kept separate from `manager` so the queue gets only the power it needs. The queue only ever burns its own escrow.
 - For control runs, the operator needs the roles the token puts on `set_address_frozen` and `burn`.
 
+## Docs
+
+- [Redemption lifecycle](docs/redemption-lifecycle.md): statuses, deadlines and who can call what
+- [Event and error reference](docs/events.md)
+
 ## Layout
 
 ```text

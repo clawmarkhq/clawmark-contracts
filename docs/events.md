@@ -26,8 +26,8 @@ All events are published with `#[contractevent]`. The struct name in snake_case 
 
 | Event | Topics after the name | Emitted by |
 | --- | --- | --- |
-| `control_run_recorded` | see `contracts/control-registry/src/lib.rs` | `run_sac_test`, `run_rwa_test` |
-| `evidence_attached` | see `contracts/control-registry/src/lib.rs` | `attach_evidence` |
+| `control_run_recorded` | asset, holder (data: id, passed, authorizer, attester, steps) | `run_sac_test`, `run_rwa_test` |
+| `evidence_attached` | asset (data: id, evidence_hash, evidence_uri) | `attach_evidence` |
 
 ## Errors
 
