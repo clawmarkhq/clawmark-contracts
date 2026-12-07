@@ -426,3 +426,67 @@ fn rwa_escrow_needs_a_verified_queue() {
     let result = queue.try_request(&holder, &token_id, &1_000, &hash(&env, 1));
     assert!(result.is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Deadline boundaries. The contract compares with `<=`, so a call landing
+// exactly on a deadline still counts as inside the window. These tests pin
+// that down so a later change to `<` is caught.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn reclaim_exactly_at_ack_deadline_is_still_too_early() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    // At the deadline the issuer still has time to respond.
+    s.env.ledger().set_timestamp(1_000_000 + ACK);
+    let at = s.queue.try_reclaim(&s.holder, &id);
+    assert_eq!(at, Err(Ok(QueueError::AckWindowOpen.into())));
+
+    // One second later the holder can take the tokens back.
+    s.env.ledger().set_timestamp(1_000_000 + ACK + 1);
+    s.queue.reclaim(&s.holder, &id);
+    assert_eq!(s.queue.get_request(&id).unwrap().status, Status::Reclaimed);
+}
+
+#[test]
+fn accepted_request_cannot_be_reclaimed_even_after_ack_deadline() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.accept(&s.operator, &id);
+
+    // Once accepted, the issuer has answered; reclaim is no longer an option.
+    s.env.ledger().set_timestamp(1_000_000 + ACK + 1);
+    let result = s.queue.try_reclaim(&s.holder, &id);
+    assert_eq!(result, Err(Ok(QueueError::InvalidStatus.into())));
+}
+
+#[test]
+fn flag_overdue_exactly_at_settle_deadline_is_too_early() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE);
+    let at = s.queue.try_flag_overdue(&id);
+    assert_eq!(at, Err(Ok(QueueError::NotOverdue.into())));
+
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 1);
+    s.queue.flag_overdue(&id);
+    assert!(s.queue.get_request(&id).unwrap().breached);
+}
+
+#[test]
+fn settling_exactly_at_the_deadline_is_on_time() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE);
+    s.queue
+        .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+
+    let r = s.queue.get_request(&id).unwrap();
+    assert!(!r.breached);
+    assert_eq!(s.queue.stats(&s.asset).breached, 0);
+    // Settling straight from Requested also stamps the acceptance time.
+    assert_eq!(r.accepted_at, 1_000_000 + SETTLE);
+}
