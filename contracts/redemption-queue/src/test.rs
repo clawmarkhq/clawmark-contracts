@@ -490,3 +490,58 @@ fn settling_exactly_at_the_deadline_is_on_time() {
     // Settling straight from Requested also stamps the acceptance time.
     assert_eq!(r.accepted_at, 1_000_000 + SETTLE);
 }
+
+// ---------------------------------------------------------------------------
+// Wrong caller, wrong id, wrong order.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn only_the_holder_can_cancel_their_request() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    let someone_else = Address::generate(&s.env);
+
+    let result = s.queue.try_cancel(&someone_else, &id);
+    assert_eq!(result, Err(Ok(QueueError::NotHolder.into())));
+    // Nothing moved.
+    assert_eq!(s.token.balance(&s.queue.address), 1_000);
+}
+
+#[test]
+fn unknown_request_id_is_reported() {
+    let s = setup_sac();
+    assert_eq!(s.queue.get_request(&42), None);
+    let result = s.queue.try_accept(&s.operator, &42);
+    assert_eq!(result, Err(Ok(QueueError::RequestNotFound.into())));
+}
+
+#[test]
+fn a_closed_request_cannot_be_settled_or_flagged_again() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue
+        .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+
+    // A second settle would burn tokens that are no longer in escrow.
+    let again = s
+        .queue
+        .try_settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+    assert_eq!(again, Err(Ok(QueueError::InvalidStatus.into())));
+
+    // Closed requests are not open to the overdue flag either.
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 1);
+    let flag = s.queue.try_flag_overdue(&id);
+    assert_eq!(flag, Err(Ok(QueueError::InvalidStatus.into())));
+}
+
+#[test]
+fn overdue_flag_is_recorded_once() {
+    let s = setup_sac();
+    let id = s.queue.request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 1);
+    s.queue.flag_overdue(&id);
+
+    let twice = s.queue.try_flag_overdue(&id);
+    assert_eq!(twice, Err(Ok(QueueError::AlreadyFlagged.into())));
+    assert_eq!(s.queue.stats(&s.asset).breached, 1);
+}
