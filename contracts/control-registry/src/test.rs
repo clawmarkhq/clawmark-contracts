@@ -12,6 +12,9 @@ use soroban_sdk::{
 
 use crate::{Control, ControlRegistry, ControlRegistryClient, RegistryError};
 
+// The generated client mirrors the fixture constructor, which takes seven
+// arguments plus `env`; that is the token's API, not something to refactor here.
+#[allow(clippy::too_many_arguments)]
 mod rwa_token {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/clawmark_fixture_rwa_token.wasm");
 }

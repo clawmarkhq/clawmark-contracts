@@ -20,7 +20,7 @@ use soroban_sdk::{token::TokenClient, Address, Env};
 /// identity check, so the issuer must register the queue there too.
 pub fn pull_into_escrow(env: &Env, asset: &Address, holder: &Address, amount: i128) {
     let token = TokenClient::new(env, asset);
-    token.transfer(holder, &env.current_contract_address(), &amount);
+    token.transfer(holder, env.current_contract_address(), &amount);
 }
 
 /// Sends escrowed tokens back to the holder (reject, cancel, reclaim).
