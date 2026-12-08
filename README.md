@@ -101,6 +101,7 @@ Each token call uses a `try_` variant. If a control fails, for example because t
 
 - [Redemption lifecycle](docs/redemption-lifecycle.md): statuses, deadlines and who can call what
 - [Event and error reference](docs/events.md)
+- [Calling the contracts with the Stellar CLI](docs/cli-examples.md)
 
 ## Layout
 
@@ -124,7 +125,7 @@ You need Rust with the `wasm32v1-none` target and [Stellar CLI](https://github.c
 
 ```bash
 ./scripts/build-fixtures.sh   # only needed after changing fixtures/oz-rwa
-cargo test                    # 35 tests, against a real SAC and the OpenZeppelin RWA fixture
+cargo test                    # 42 tests, against a real SAC and the OpenZeppelin RWA fixture
 stellar contract build        # writes target/wasm32v1-none/release/*.wasm
 ```
 
