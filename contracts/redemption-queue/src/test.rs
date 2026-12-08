@@ -588,3 +588,52 @@ fn overdue_flag_is_recorded_once() {
     assert_eq!(twice, Err(Ok(QueueError::AlreadyFlagged.into())));
     assert_eq!(s.queue.stats(&s.asset).breached, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Policy validation: each rule on its own, at and just past its limit.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_policy_rule_is_checked() {
+    let s = setup_sac();
+    let bad = |f: fn(&mut RedemptionPolicy)| {
+        let mut p = policy(&s.env);
+        f(&mut p);
+        s.queue.try_update_policy(&s.asset, &p)
+    };
+    let invalid = Err(Ok(QueueError::InvalidPolicy.into()));
+
+    assert_eq!(bad(|p| p.ack_window_secs = 0), invalid);
+    assert_eq!(bad(|p| p.fee_bps = 10_001), invalid);
+    assert_eq!(bad(|p| p.min_amount = 0), invalid);
+    assert_eq!(bad(|p| p.min_amount = -5), invalid);
+}
+
+#[test]
+fn policy_limits_themselves_are_allowed() {
+    let s = setup_sac();
+    let mut p = policy(&s.env);
+    // Settle window equal to the ack window, and a 100% fee, are the edges.
+    p.settle_window_secs = p.ack_window_secs;
+    p.fee_bps = 10_000;
+    p.min_amount = 1;
+    s.queue.update_policy(&s.asset, &p);
+    assert_eq!(s.queue.asset_config(&s.asset).unwrap().policy, p);
+}
+
+#[test]
+fn registering_an_asset_twice_is_refused() {
+    let s = setup_sac();
+    let again = s
+        .queue
+        .try_register_asset(&s.asset, &AssetKind::StellarAsset, &policy(&s.env));
+    assert_eq!(again, Err(Ok(QueueError::AssetAlreadyRegistered.into())));
+}
+
+#[test]
+fn updating_the_policy_of_an_unknown_asset_is_refused() {
+    let s = setup_sac();
+    let other = Address::generate(&s.env);
+    let result = s.queue.try_update_policy(&other, &policy(&s.env));
+    assert_eq!(result, Err(Ok(QueueError::AssetNotRegistered.into())));
+}
