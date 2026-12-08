@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Docs: redemption lifecycle, event and error reference.
+- Docs: redemption lifecycle, event and error reference, Stellar CLI examples, threat model.
+- Tests: deadline boundaries, policy rules, registry evidence limits (42 in total).
+- Contributor files: CONTRIBUTING, SECURITY, issue and pull request templates.
 - CI: run the contract tests on every push.
 
 ## 0.1.0 (2026-12-06)

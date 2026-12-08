@@ -102,6 +102,7 @@ Each token call uses a `try_` variant. If a control fails, for example because t
 - [Redemption lifecycle](docs/redemption-lifecycle.md): statuses, deadlines and who can call what
 - [Event and error reference](docs/events.md)
 - [Calling the contracts with the Stellar CLI](docs/cli-examples.md)
+- [Threat model](docs/threat-model.md): what is guaranteed, what is trusted, what is only published
 
 ## Layout
 

@@ -31,7 +31,7 @@ Status: testnet MVP, not audited. This note says what the contracts do and do no
 ## Known limits
 
 - **No upgrade path.** The queue has no upgrade function, so nobody can change its code, including the admin. A bug means deploying a new queue and migrating by hand.
-- **Storage expiry.** Entries live about 30 days from their last read or write (TTL is extended on access). A request nobody touches for longer than that is archived on the network. It can be restored with a restore-footprint transaction, but until then calls on it fail. The backend reads and flags active requests regularly; a holder with a long-open request should restore and extend it.
+- **Storage expiry.** Entries live about 30 days from their last read or write (TTL is extended on access). A request nobody touches for longer than that is archived on the network. It can be restored with a restore-footprint transaction, but until then calls on it fail. Read-only simulations do not extend a TTL; only a submitted transaction that touches the entry does. Issuers should keep open requests moving, and anyone can restore an archived one.
 - **No cap on open requests.** `min_amount` is the only spam limit. Many tiny requests cost the sender fees and escrow, and add storage that the issuer must keep alive.
 - **Operator rate and ordering.** Nothing forces an operator to work requests in order.
 - **Registry runs are only as honest as the attester.** The registry records what the freeze, unfreeze and seize calls did, atomically, so the on-chain result is real. The signed evidence pack and its description are the attester's statement; the hash on chain proves the pack was not changed afterwards, not that its prose is true.
