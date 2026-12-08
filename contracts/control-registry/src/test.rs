@@ -240,3 +240,50 @@ fn rwa_burner_only_operator_can_seize_but_not_freeze() {
     assert!(!steps[0].call_ok); // freeze needs `manager`
     assert!(steps[2].call_ok && steps[2].probe_ok); // burn needs `burner`
 }
+
+// ----- evidence limits -----
+
+#[test]
+fn evidence_uri_may_be_256_bytes_but_not_257() {
+    let (env, registry, asset, _admin, holder, attester) = setup_sac(&ALL_FLAGS);
+    let id = registry.run_sac_test(&attester, &asset, &holder, &10);
+    let hash = BytesN::from_array(&env, &[3; 32]);
+
+    let too_long = String::from_str(&env, &"a".repeat(257));
+    let result = registry.try_attach_evidence(&id, &hash, &too_long);
+    assert_eq!(result, Err(Ok(RegistryError::UriTooLong.into())));
+    // The failed call attached nothing, so the run is still open for evidence.
+    assert_eq!(registry.get_run(&id).unwrap().evidence_hash, None);
+
+    let longest = String::from_str(&env, &"a".repeat(256));
+    registry.attach_evidence(&id, &hash, &longest);
+    assert_eq!(registry.get_run(&id).unwrap().evidence_uri, Some(longest));
+}
+
+#[test]
+fn evidence_for_an_unknown_run_is_refused() {
+    let (env, registry, ..) = setup_sac(&ALL_FLAGS);
+    let hash = BytesN::from_array(&env, &[3; 32]);
+    let uri = String::from_str(&env, "https://example.invalid/x.json");
+    let result = registry.try_attach_evidence(&99, &hash, &uri);
+    assert_eq!(result, Err(Ok(RegistryError::RunNotFound.into())));
+}
+
+#[test]
+fn run_counts_are_per_asset_and_ids_are_global() {
+    let (env, registry, asset, _admin, holder, attester) = setup_sac(&ALL_FLAGS);
+    assert_eq!(registry.run_count(&asset), 0);
+    assert_eq!(registry.latest_run(&asset), None);
+    assert_eq!(registry.next_id(), 1);
+
+    let first = registry.run_sac_test(&attester, &asset, &holder, &10);
+    let second = registry.run_sac_test(&attester, &asset, &holder, &10);
+    assert_eq!((first, second), (1, 2));
+    assert_eq!(registry.run_count(&asset), 2);
+    assert_eq!(registry.latest_run(&asset).unwrap().id, 2);
+    assert_eq!(registry.next_id(), 3);
+
+    // Another asset starts its own count but shares the id sequence.
+    let other = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    assert_eq!(registry.run_count(&other.address()), 0);
+}
