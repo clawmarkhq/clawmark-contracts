@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Docs: redemption lifecycle, event and error reference, Stellar CLI examples, threat model.
-- Tests: deadline boundaries, policy rules, registry evidence limits, accounting across every outcome (45 in total).
+- Tests: deadline boundaries, policy rules, registry evidence limits, accounting across every outcome, RWA refund and seize paths (48 in total).
 - Docs: storage layout and TTL behaviour.
 - Script: `scripts/verify-deployment.sh` checks the live testnet contracts against the deployment file.
 - Contributor files: CONTRIBUTING, SECURITY, issue and pull request templates.

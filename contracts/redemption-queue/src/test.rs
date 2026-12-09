@@ -718,3 +718,118 @@ fn removing_an_operator_takes_away_their_powers() {
     let result = s.queue.try_accept(&s.operator, &id);
     assert_eq!(result, Err(Ok(QueueError::NotOperator.into())));
 }
+
+// ---------------------------------------------------------------------------
+// OpenZeppelin RWA token: the paths other than settle.
+// ---------------------------------------------------------------------------
+
+struct RwaSetup<'a> {
+    env: Env,
+    queue: RedemptionQueueClient<'a>,
+    rwa: rwa_token::Client<'a>,
+    token: Address,
+    operator: Address,
+    holder: Address,
+}
+
+/// An RWA token with a verified holder (5,000 minted) and a verified queue
+/// that holds the burner role, registered with the standard test policy.
+fn setup_rwa<'a>() -> RwaSetup<'a> {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(2_000_000);
+
+    let admin = Address::generate(&env);
+    let manager = Address::generate(&env);
+    let holder = Address::generate(&env);
+    let operator = Address::generate(&env);
+
+    let compliance_id = env.register(rwa_compliance::WASM, (admin.clone(),));
+    let verifier_id = env.register(rwa_verifier::WASM, (admin.clone(),));
+    let token = env.register(
+        rwa_token::WASM,
+        (
+            String::from_str(&env, "Clawmark Test Fund"),
+            String::from_str(&env, "CMFUND"),
+            7u32,
+            admin.clone(),
+            manager.clone(),
+            compliance_id.clone(),
+            verifier_id.clone(),
+        ),
+    );
+    rwa_compliance::Client::new(&env, &compliance_id).bind_token(&token, &admin);
+    let verifier = rwa_verifier::Client::new(&env, &verifier_id);
+    let rwa = rwa_token::Client::new(&env, &token);
+
+    let queue_id = env.register(RedemptionQueue, (admin.clone(),));
+    let queue = RedemptionQueueClient::new(&env, &queue_id);
+    queue.set_operator(&operator, &true);
+    queue.register_asset(&token, &AssetKind::OzRwa, &policy(&env));
+
+    verifier.set_allowed(&holder, &true);
+    verifier.set_allowed(&queue_id, &true);
+    rwa.grant_role(&queue_id, &soroban_sdk::Symbol::new(&env, "burner"), &admin);
+    rwa.mint(&holder, &5_000, &manager);
+
+    RwaSetup {
+        env,
+        queue,
+        rwa,
+        token,
+        operator,
+        holder,
+    }
+}
+
+#[test]
+fn rwa_reject_and_cancel_return_the_escrow_without_burning() {
+    let s = setup_rwa();
+    let rejected = s
+        .queue
+        .request(&s.holder, &s.token, &1_000, &hash(&s.env, 1));
+    let cancelled = s.queue.request(&s.holder, &s.token, &500, &hash(&s.env, 1));
+    assert_eq!(s.rwa.balance(&s.queue.address), 1_500);
+
+    s.queue
+        .reject(&s.operator, &rejected, &symbol_short!("kyc"));
+    s.queue.cancel(&s.holder, &cancelled);
+
+    // Everything is back with the holder and nothing was destroyed.
+    assert_eq!(s.rwa.balance(&s.holder), 5_000);
+    assert_eq!(s.rwa.balance(&s.queue.address), 0);
+    assert_eq!(s.rwa.total_supply(), 5_000);
+    let stats = s.queue.stats(&s.token);
+    assert_eq!((stats.rejected, stats.cancelled, stats.escrowed), (1, 1, 0));
+}
+
+#[test]
+fn rwa_reclaim_after_the_ack_window_returns_the_escrow() {
+    let s = setup_rwa();
+    let id = s
+        .queue
+        .request(&s.holder, &s.token, &1_000, &hash(&s.env, 1));
+
+    s.env.ledger().set_timestamp(2_000_000 + ACK + 1);
+    s.queue.reclaim(&s.holder, &id);
+
+    assert_eq!(s.rwa.balance(&s.holder), 5_000);
+    assert_eq!(s.rwa.total_supply(), 5_000);
+    assert_eq!(s.queue.get_request(&id).unwrap().status, Status::Reclaimed);
+}
+
+#[test]
+fn rwa_seize_burns_the_escrow_through_the_burner_role() {
+    let s = setup_rwa();
+    let id = s
+        .queue
+        .request(&s.holder, &s.token, &1_000, &hash(&s.env, 1));
+
+    s.queue.seize(&id, &hash(&s.env, 4));
+
+    // The tokens are gone from the supply, not handed to anyone.
+    assert_eq!(s.rwa.balance(&s.queue.address), 0);
+    assert_eq!(s.rwa.balance(&s.holder), 4_000);
+    assert_eq!(s.rwa.total_supply(), 4_000);
+    assert_eq!(s.queue.get_request(&id).unwrap().status, Status::Seized);
+}
