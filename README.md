@@ -127,9 +127,17 @@ You need Rust with the `wasm32v1-none` target and [Stellar CLI](https://github.c
 
 ```bash
 ./scripts/build-fixtures.sh   # only needed after changing fixtures/oz-rwa
-cargo test                    # 42 tests, against a real SAC and the OpenZeppelin RWA fixture
+cargo test                    # 45 tests, against a real SAC and the OpenZeppelin RWA fixture
 stellar contract build        # writes target/wasm32v1-none/release/*.wasm
 ```
+
+## Check the deployment
+
+```bash
+scripts/verify-deployment.sh   # read-only; no secret keys needed
+```
+
+Compares the live testnet contracts with `deployments/testnet.json`: the queue admin, the operator, the registered assets, each policy hash (against the chain and against the policy file), and that the registry answers. Exits 1 if anything differs.
 
 ## Deploy
 
