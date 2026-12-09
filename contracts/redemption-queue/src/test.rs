@@ -637,3 +637,84 @@ fn updating_the_policy_of_an_unknown_asset_is_refused() {
     let result = s.queue.try_update_policy(&other, &policy(&s.env));
     assert_eq!(result, Err(Ok(QueueError::AssetNotRegistered.into())));
 }
+
+// ---------------------------------------------------------------------------
+// Accounting. Every request ends in exactly one place, and the counters, the
+// escrow total and the token balances must agree about where.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn counters_and_balances_agree_after_every_kind_of_outcome() {
+    let s = setup_sac();
+    let ask = |amount: i128| {
+        s.queue
+            .request(&s.holder, &s.asset, &amount, &hash(&s.env, 1))
+    };
+    let settled = ask(1_000);
+    let rejected = ask(500);
+    let cancelled = ask(200);
+    let reclaimed = ask(300);
+    let seized = ask(400);
+    let open = ask(600);
+
+    s.queue.settle(
+        &s.operator,
+        &settled,
+        &hash(&s.env, 9),
+        &symbol_short!("wire"),
+    );
+    s.queue
+        .reject(&s.operator, &rejected, &symbol_short!("kyc"));
+    s.queue.cancel(&s.holder, &cancelled);
+    s.queue.seize(&seized, &hash(&s.env, 4));
+    // Only a request nobody answered can be reclaimed, and only later.
+    s.env.ledger().set_timestamp(1_000_000 + ACK + 1);
+    s.queue.reclaim(&s.holder, &reclaimed);
+
+    let stats = s.queue.stats(&s.asset);
+    assert_eq!(stats.requested, 6);
+    assert_eq!(stats.settled, 1);
+    assert_eq!(stats.rejected, 1);
+    assert_eq!(stats.cancelled, 1);
+    assert_eq!(stats.reclaimed, 1);
+    assert_eq!(stats.seized, 1);
+    // Five requests are closed; one is still open.
+    assert_eq!(
+        s.queue.get_request(&open).unwrap().status,
+        Status::Requested
+    );
+
+    // Only the open request is still in escrow.
+    assert_eq!(stats.escrowed, 600);
+    assert_eq!(s.token.balance(&s.queue.address), 600);
+    // Settled and seized tokens were burned; the rest came back or is escrowed.
+    assert_eq!(stats.settled_amount, 1_000);
+    assert_eq!(s.token.balance(&s.holder), 10_000 - 1_000 - 400 - 600);
+}
+
+#[test]
+fn ids_count_up_from_one_and_never_repeat() {
+    let s = setup_sac();
+    assert_eq!(s.queue.next_id(), 1);
+    let first = s.queue.request(&s.holder, &s.asset, &100, &hash(&s.env, 1));
+    s.queue.cancel(&s.holder, &first);
+    // A closed request keeps its id; the next one gets a fresh number.
+    let second = s.queue.request(&s.holder, &s.asset, &100, &hash(&s.env, 1));
+    assert_eq!((first, second), (1, 2));
+    assert_eq!(s.queue.next_id(), 3);
+}
+
+#[test]
+fn removing_an_operator_takes_away_their_powers() {
+    let s = setup_sac();
+    assert!(s.queue.is_operator(&s.operator));
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    s.queue.set_operator(&s.operator, &false);
+    assert!(!s.queue.is_operator(&s.operator));
+
+    let result = s.queue.try_accept(&s.operator, &id);
+    assert_eq!(result, Err(Ok(QueueError::NotOperator.into())));
+}
