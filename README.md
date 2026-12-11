@@ -127,7 +127,7 @@ You need Rust with the `wasm32v1-none` target and [Stellar CLI](https://github.c
 
 ```bash
 ./scripts/build-fixtures.sh   # only needed after changing fixtures/oz-rwa
-cargo test                    # 48 tests, against a real SAC and the OpenZeppelin RWA fixture
+cargo test                    # 62 tests, against a real SAC and the OpenZeppelin RWA fixture
 stellar contract build        # writes target/wasm32v1-none/release/*.wasm
 ```
 
