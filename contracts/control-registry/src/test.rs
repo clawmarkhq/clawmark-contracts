@@ -5,12 +5,16 @@
 extern crate std;
 
 use soroban_sdk::{
-    testutils::{Address as _, IssuerFlags},
+    testutils::{Address as _, Events as _, IssuerFlags},
     token::{StellarAssetClient, TokenClient},
     Address, BytesN, Env, String, Symbol,
 };
 
-use crate::{Control, ControlRegistry, ControlRegistryClient, RegistryError};
+use crate::{
+    Control, ControlRegistry, ControlRegistryClient, ControlRunRecorded, EvidenceAttached,
+    RegistryError,
+};
+use soroban_sdk::Event as _;
 
 // The generated client mirrors the fixture constructor, which takes seven
 // arguments plus `env`; that is the token's API, not something to refactor here.
@@ -286,4 +290,87 @@ fn run_counts_are_per_asset_and_ids_are_global() {
     // Another asset starts its own count but shares the id sequence.
     let other = env.register_stellar_asset_contract_v2(Address::generate(&env));
     assert_eq!(registry.run_count(&other.address()), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Events
+//
+// Auditors follow a token through these events, so the tests check the exact
+// topics and data. The registry also calls the token, and the token publishes
+// its own events, so each check keeps only the registry's.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_passing_run_publishes_its_result_and_steps() {
+    let (env, registry, asset, sac_admin, holder, attester) = setup_sac(&ALL_FLAGS);
+    let id = registry.run_sac_test(&attester, &asset, &holder, &10);
+    // Events are those of the latest call, so read them before `get_run`.
+    let events = env.events().all().filter_by_contract(&registry.address);
+    let run = registry.get_run(&id).unwrap();
+
+    let expected = ControlRunRecorded {
+        asset: asset.clone(),
+        holder: holder.clone(),
+        id,
+        passed: true,
+        authorizer: sac_admin,
+        attester,
+        steps: run.steps,
+    };
+    assert_eq!(events, std::vec![expected.to_xdr(&env, &registry.address)]);
+}
+
+#[test]
+fn a_failing_run_publishes_passed_false() {
+    // Without the revocable flag the freeze step cannot work, so the run is
+    // recorded as failed. The event must say so, not hide it.
+    let (env, registry, asset, _sac_admin, holder, attester) =
+        setup_sac(&[IssuerFlags::RequiredFlag, IssuerFlags::ClawbackEnabledFlag]);
+    let id = registry.run_sac_test(&attester, &asset, &holder, &10);
+
+    let events = env.events().all().filter_by_contract(&registry.address);
+    let run = registry.get_run(&id).unwrap();
+    assert!(!run.passed);
+    let expected = ControlRunRecorded {
+        asset: asset.clone(),
+        holder: holder.clone(),
+        id,
+        passed: false,
+        authorizer: run.authorizer,
+        attester: run.attester,
+        steps: run.steps,
+    };
+    assert_eq!(events, std::vec![expected.to_xdr(&env, &registry.address)]);
+}
+
+#[test]
+fn attaching_evidence_publishes_the_hash_and_uri() {
+    let (env, registry, asset, _admin, holder, attester) = setup_sac(&ALL_FLAGS);
+    let id = registry.run_sac_test(&attester, &asset, &holder, &10);
+    let hash = BytesN::from_array(&env, &[3; 32]);
+    let uri = String::from_str(&env, "https://example.invalid/evidence/3.json");
+    registry.attach_evidence(&id, &hash, &uri);
+
+    let expected = EvidenceAttached {
+        asset: asset.clone(),
+        id,
+        evidence_hash: hash,
+        evidence_uri: uri,
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&registry.address),
+        std::vec![expected.to_xdr(&env, &registry.address)]
+    );
+}
+
+/// `docs/events.md` must name every event the registry can publish.
+#[test]
+fn event_reference_lists_every_registry_event() {
+    let docs = include_str!("../../../docs/events.md");
+    for name in ["control_run_recorded", "evidence_attached"] {
+        assert!(
+            docs.contains(&std::format!("`{name}`")),
+            "docs/events.md does not mention `{name}`"
+        );
+    }
 }
