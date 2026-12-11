@@ -843,7 +843,10 @@ fn rwa_seize_burns_the_escrow_through_the_burner_role() {
 // call, so each test checks one call at a time.
 // ---------------------------------------------------------------------------
 
-use crate::events::{RedemptionAccepted, RedemptionRequested};
+use crate::events::{
+    RedemptionAccepted, RedemptionCancelled, RedemptionOverdue, RedemptionReclaimed,
+    RedemptionRejected, RedemptionRequested, RedemptionSeized, RedemptionSettled,
+};
 use soroban_sdk::Event as _;
 
 #[test]
@@ -862,10 +865,7 @@ fn request_publishes_one_event_with_the_deadlines() {
         settle_deadline: 1_000_000 + SETTLE,
     };
     assert_eq!(
-        s.env
-            .events()
-            .all()
-            .filter_by_contract(&s.queue.address),
+        s.env.events().all().filter_by_contract(&s.queue.address),
         std::vec![expected.to_xdr(&s.env, &s.queue.address)]
     );
 }
@@ -885,10 +885,136 @@ fn accept_publishes_the_operator_who_accepted() {
         operator: s.operator.clone(),
     };
     assert_eq!(
-        s.env
-            .events()
-            .all()
-            .filter_by_contract(&s.queue.address),
+        s.env.events().all().filter_by_contract(&s.queue.address),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+/// The events from the most recent call, as XDR, filtered to the queue.
+fn queue_events(s: &SacSetup) -> soroban_sdk::testutils::ContractEvents {
+    s.env.events().all().filter_by_contract(&s.queue.address)
+}
+
+#[test]
+fn settle_publishes_timing_and_the_breach_flag() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    // Settle one second after the deadline, so the event must say breached.
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 1);
+    s.queue
+        .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("wire"));
+
+    let expected = RedemptionSettled {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id,
+        amount: 1_000,
+        operator: s.operator.clone(),
+        cash_ref_hash: hash(&s.env, 9),
+        rail: symbol_short!("wire"),
+        settle_secs: SETTLE + 1,
+        breached: true,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+#[test]
+fn reject_publishes_the_reason_code() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.reject(&s.operator, &id, &symbol_short!("kyc"));
+
+    let expected = RedemptionRejected {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id,
+        amount: 1_000,
+        operator: s.operator.clone(),
+        reason: symbol_short!("kyc"),
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+#[test]
+fn cancel_and_reclaim_publish_their_own_events() {
+    let s = setup_sac();
+    let first = s.queue.request(&s.holder, &s.asset, &300, &hash(&s.env, 1));
+    s.queue.cancel(&s.holder, &first);
+    let cancelled = RedemptionCancelled {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id: first,
+        amount: 300,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![cancelled.to_xdr(&s.env, &s.queue.address)]
+    );
+
+    let second = s.queue.request(&s.holder, &s.asset, &400, &hash(&s.env, 2));
+    s.env.ledger().set_timestamp(1_000_000 + ACK + 1);
+    s.queue.reclaim(&s.holder, &second);
+    let reclaimed = RedemptionReclaimed {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id: second,
+        amount: 400,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![reclaimed.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+#[test]
+fn seize_publishes_the_order_hash() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.seize(&id, &hash(&s.env, 5));
+
+    let expected = RedemptionSeized {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id,
+        amount: 1_000,
+        order_hash: hash(&s.env, 5),
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+#[test]
+fn flag_overdue_publishes_when_it_was_flagged() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.env.ledger().set_timestamp(1_000_000 + SETTLE + 50);
+    s.queue.flag_overdue(&id);
+
+    let expected = RedemptionOverdue {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id,
+        settle_deadline: 1_000_000 + SETTLE,
+        flagged_at: 1_000_000 + SETTLE + 50,
+    };
+    assert_eq!(
+        queue_events(&s),
         std::vec![expected.to_xdr(&s.env, &s.queue.address)]
     );
 }
