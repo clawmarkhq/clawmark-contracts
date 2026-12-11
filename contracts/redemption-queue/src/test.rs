@@ -12,7 +12,7 @@ extern crate std;
 
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, IssuerFlags, Ledger},
+    testutils::{Address as _, Events as _, IssuerFlags, Ledger},
     token::{StellarAssetClient, TokenClient},
     Address, BytesN, Env, String,
 };
@@ -832,4 +832,63 @@ fn rwa_seize_burns_the_escrow_through_the_burner_role() {
     assert_eq!(s.rwa.balance(&s.holder), 4_000);
     assert_eq!(s.rwa.total_supply(), 4_000);
     assert_eq!(s.queue.get_request(&id).unwrap().status, Status::Seized);
+}
+
+// ---------------------------------------------------------------------------
+// Events
+//
+// Indexers and the issuer's monitoring depend on these, so the tests check the
+// exact topics and data the contract publishes, not just that "something" was
+// emitted. `env.events().all()` returns the events of the most recent contract
+// call, so each test checks one call at a time.
+// ---------------------------------------------------------------------------
+
+use crate::events::{RedemptionAccepted, RedemptionRequested};
+use soroban_sdk::Event as _;
+
+#[test]
+fn request_publishes_one_event_with_the_deadlines() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    let expected = RedemptionRequested {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id,
+        amount: 1_000,
+        ack_deadline: 1_000_000 + ACK,
+        settle_deadline: 1_000_000 + SETTLE,
+    };
+    assert_eq!(
+        s.env
+            .events()
+            .all()
+            .filter_by_contract(&s.queue.address),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+#[test]
+fn accept_publishes_the_operator_who_accepted() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue.accept(&s.operator, &id);
+
+    let expected = RedemptionAccepted {
+        asset: s.asset.clone(),
+        holder: s.holder.clone(),
+        id,
+        operator: s.operator.clone(),
+    };
+    assert_eq!(
+        s.env
+            .events()
+            .all()
+            .filter_by_contract(&s.queue.address),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
 }
