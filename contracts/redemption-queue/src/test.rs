@@ -843,6 +843,7 @@ fn rwa_seize_burns_the_escrow_through_the_burner_role() {
 // call, so each test checks one call at a time.
 // ---------------------------------------------------------------------------
 
+use crate::events::{AdminTransferred, AssetEnabled, OperatorSet, PolicyUpdated};
 use crate::events::{
     RedemptionAccepted, RedemptionCancelled, RedemptionOverdue, RedemptionReclaimed,
     RedemptionRejected, RedemptionRequested, RedemptionSeized, RedemptionSettled,
@@ -1017,4 +1018,84 @@ fn flag_overdue_publishes_when_it_was_flagged() {
         queue_events(&s),
         std::vec![expected.to_xdr(&s.env, &s.queue.address)]
     );
+}
+
+#[test]
+fn admin_changes_publish_events() {
+    let s = setup_sac();
+
+    s.queue.set_asset_enabled(&s.asset, &false);
+    let enabled = AssetEnabled {
+        asset: s.asset.clone(),
+        enabled: false,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![enabled.to_xdr(&s.env, &s.queue.address)]
+    );
+
+    let mut new_policy = policy(&s.env);
+    new_policy.min_amount = 250;
+    s.queue.update_policy(&s.asset, &new_policy);
+    let updated = PolicyUpdated {
+        asset: s.asset.clone(),
+        policy: new_policy,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![updated.to_xdr(&s.env, &s.queue.address)]
+    );
+
+    let other = Address::generate(&s.env);
+    s.queue.set_operator(&other, &true);
+    let operator = OperatorSet {
+        operator: other,
+        enabled: true,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![operator.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+#[test]
+fn transfer_admin_publishes_both_addresses() {
+    let s = setup_sac();
+    let new_admin = Address::generate(&s.env);
+    s.queue.transfer_admin(&new_admin);
+
+    let expected = AdminTransferred {
+        previous: s.admin.clone(),
+        admin: new_admin,
+    };
+    assert_eq!(
+        queue_events(&s),
+        std::vec![expected.to_xdr(&s.env, &s.queue.address)]
+    );
+}
+
+/// The event reference in `docs/events.md` must name every event the contract
+/// can publish. If someone adds an event and forgets the docs, this fails.
+#[test]
+fn event_reference_lists_every_queue_event() {
+    let docs = include_str!("../../../docs/events.md");
+    let events = include_str!("events.rs");
+    for line in events.lines().filter(|l| l.starts_with("pub struct ")) {
+        let name = line
+            .trim_start_matches("pub struct ")
+            .trim_end_matches(" {");
+        // RedemptionRequested -> redemption_requested
+        let mut snake = std::string::String::new();
+        for (i, c) in name.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                snake.push('_');
+            }
+            snake.push(c.to_ascii_lowercase());
+        }
+        let needle = std::format!("`{}`", snake);
+        assert!(
+            docs.contains(&needle),
+            "docs/events.md does not mention {needle}"
+        );
+    }
 }
