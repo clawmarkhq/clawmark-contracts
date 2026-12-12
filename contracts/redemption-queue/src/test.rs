@@ -12,7 +12,10 @@ extern crate std;
 
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events as _, IssuerFlags, Ledger},
+    testutils::{
+        storage::{Instance as _, Persistent as _},
+        Address as _, Events as _, IssuerFlags, Ledger,
+    },
     token::{StellarAssetClient, TokenClient},
     Address, BytesN, Env, String,
 };
@@ -1098,4 +1101,59 @@ fn event_reference_lists_every_queue_event() {
             "docs/events.md does not mention {needle}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Storage lifetime
+//
+// `docs/storage-layout.md` says what keeps each entry alive. These tests read
+// the real TTL back from the ledger so the docs stay honest.
+// ---------------------------------------------------------------------------
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+
+/// Ledgers left on the contract's instance entry.
+fn instance_ttl(s: &SacSetup) -> u32 {
+    s.env
+        .as_contract(&s.queue.address, || s.env.storage().instance().get_ttl())
+}
+
+/// Ledgers left on a persistent entry of the queue.
+fn persistent_ttl(s: &SacSetup, key: &crate::storage::DataKey) -> u32 {
+    s.env.as_contract(&s.queue.address, || {
+        s.env.storage().persistent().get_ttl(key)
+    })
+}
+
+#[test]
+fn a_new_request_keeps_the_contract_and_the_request_alive_for_about_30_days() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    assert!(instance_ttl(&s) >= 29 * DAY_IN_LEDGERS);
+    assert!(persistent_ttl(&s, &crate::storage::DataKey::Request(id)) >= 29 * DAY_IN_LEDGERS);
+    assert!(
+        persistent_ttl(&s, &crate::storage::DataKey::Stats(s.asset.clone())) >= 29 * DAY_IN_LEDGERS
+    );
+}
+
+#[test]
+fn the_ttl_is_pushed_forward_again_when_the_queue_is_used_later() {
+    let s = setup_sac();
+    s.queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+
+    // Twenty days pass, so the entries have roughly ten days left.
+    let start = s.env.ledger().sequence();
+    s.env
+        .ledger()
+        .set_sequence_number(start + 20 * DAY_IN_LEDGERS);
+    assert!(instance_ttl(&s) < 11 * DAY_IN_LEDGERS);
+
+    // A second request restores the full lifetime.
+    s.queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 2));
+    assert!(instance_ttl(&s) >= 29 * DAY_IN_LEDGERS);
 }
