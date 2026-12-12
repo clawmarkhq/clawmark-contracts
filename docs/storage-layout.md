@@ -45,3 +45,12 @@ In practice, for the queue: a quiet queue, with no new requests for 30 days, let
 ## Changing the layout
 
 The deployed queue has no upgrade function. A change to a stored type or key means a new deployment and a migration by hand. Mention it in the pull request.
+
+## How this is tested
+
+The TTL claims above are checked by reading the real TTL back from the test ledger, not by reading the code:
+
+- `a_new_request_keeps_the_contract_and_the_request_alive_for_about_30_days` and `the_ttl_is_pushed_forward_again_when_the_queue_is_used_later` (queue): a request extends the instance entry, the request and the asset statistics, and a later request extends them again after 20 days have passed.
+- `a_recorded_run_and_its_indexes_live_for_about_30_days` and `attaching_evidence_extends_the_run_again` (registry): a run, its latest-run index and its count are extended when recorded, and the run again when evidence is attached.
+
+What is not tested: how an expired entry is restored. That needs a real network, and the steps are in the paragraph above.
