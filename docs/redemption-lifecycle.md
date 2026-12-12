@@ -32,6 +32,8 @@ Both start at `request`, from the asset's policy at that moment:
 
 Changing a policy does not move the deadlines of requests that already exist.
 
+Settling straight from `Requested` counts as accepting: `accepted_at` is set to the settle time, so the acceptance figures in the public statistics always have a value for a settled request. The tests `an_issuer_may_settle_straight_from_requested` and `settle_statistics_track_the_total_the_slowest_and_the_amount` pin this down.
+
 ## Who can call what
 
 | Call | Caller |
