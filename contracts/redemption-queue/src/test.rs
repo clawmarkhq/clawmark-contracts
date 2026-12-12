@@ -1157,3 +1157,83 @@ fn the_ttl_is_pushed_forward_again_when_the_queue_is_used_later() {
         .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 2));
     assert!(instance_ttl(&s) >= 29 * DAY_IN_LEDGERS);
 }
+
+// ---------------------------------------------------------------------------
+// Statistics and edge cases
+// ---------------------------------------------------------------------------
+
+#[test]
+fn settle_statistics_track_the_total_the_slowest_and_the_amount() {
+    let s = setup_sac();
+    let t0 = 1_000_000u64;
+    // Three requests made together, settled after 100s, 4000s and 900s.
+    let ids: std::vec::Vec<u64> = (1..=3)
+        .map(|n| {
+            s.queue
+                .request(&s.holder, &s.asset, &(n * 100), &hash(&s.env, n as u8))
+        })
+        .collect();
+    for (id, after) in ids.iter().zip([100u64, 4_000, 900]) {
+        s.env.ledger().set_timestamp(t0 + after);
+        s.queue
+            .settle(&s.operator, id, &hash(&s.env, 9), &symbol_short!("wire"));
+    }
+
+    let stats = s.queue.stats(&s.asset);
+    assert_eq!(stats.settled, 3);
+    assert_eq!(stats.settled_amount, 100 + 200 + 300);
+    assert_eq!(stats.total_settle_secs, 100 + 4_000 + 900);
+    // The slowest is kept even though a faster one settled after it.
+    assert_eq!(stats.max_settle_secs, 4_000);
+    assert_eq!(stats.escrowed, 0);
+}
+
+#[test]
+fn an_issuer_may_settle_straight_from_requested() {
+    let s = setup_sac();
+    let id = s
+        .queue
+        .request(&s.holder, &s.asset, &1_000, &hash(&s.env, 1));
+    s.queue
+        .settle(&s.operator, &id, &hash(&s.env, 9), &symbol_short!("sepa"));
+
+    let r = s.queue.get_request(&id).unwrap();
+    assert_eq!(r.status, Status::Settled);
+    // Settling counts as accepting, so the acceptance time is the settle time
+    // and timing figures built on `accepted_at` still work.
+    assert_eq!(r.accepted_at, r.closed_at);
+    assert_eq!(r.accepted_at, 1_000_000);
+    assert_eq!(r.rail, Some(symbol_short!("sepa")));
+    assert_eq!(s.token.balance(&s.queue.address), 0);
+}
+
+#[test]
+fn a_request_for_more_than_the_balance_fails_and_changes_nothing() {
+    let s = setup_sac();
+    let result = s
+        .queue
+        .try_request(&s.holder, &s.asset, &10_001, &hash(&s.env, 1));
+    assert!(result.is_err());
+
+    assert_eq!(s.token.balance(&s.holder), 10_000);
+    assert_eq!(s.token.balance(&s.queue.address), 0);
+    let stats = s.queue.stats(&s.asset);
+    assert_eq!((stats.requested, stats.escrowed), (0, 0));
+    // The failed call did not use up an id.
+    assert_eq!(s.queue.next_id(), 1);
+}
+
+#[test]
+fn zero_and_negative_amounts_are_below_the_minimum() {
+    let s = setup_sac();
+    for amount in [0i128, -1, -1_000, 99] {
+        let result = s
+            .queue
+            .try_request(&s.holder, &s.asset, &amount, &hash(&s.env, 1));
+        assert_eq!(
+            result,
+            Err(Ok(QueueError::AmountBelowMinimum.into())),
+            "amount {amount}"
+        );
+    }
+}
