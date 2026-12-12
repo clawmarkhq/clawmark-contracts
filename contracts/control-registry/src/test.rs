@@ -5,7 +5,10 @@
 extern crate std;
 
 use soroban_sdk::{
-    testutils::{Address as _, Events as _, IssuerFlags},
+    testutils::{
+        storage::{Instance as _, Persistent as _},
+        Address as _, Events as _, IssuerFlags, Ledger as _,
+    },
     token::{StellarAssetClient, TokenClient},
     Address, BytesN, Env, String, Symbol,
 };
@@ -373,4 +376,57 @@ fn event_reference_lists_every_registry_event() {
             "docs/events.md does not mention `{name}`"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Storage lifetime
+//
+// A control run is evidence. If its ledger entry expired it would have to be
+// restored before anyone could read it, so every write must extend it.
+// ---------------------------------------------------------------------------
+
+const DAY_IN_LEDGERS: u32 = 17_280;
+
+#[test]
+fn a_recorded_run_and_its_indexes_live_for_about_30_days() {
+    let (env, registry, asset, _admin, holder, attester) = setup_sac(&ALL_FLAGS);
+    let id = registry.run_sac_test(&attester, &asset, &holder, &10);
+
+    env.as_contract(&registry.address, || {
+        let persistent = env.storage().persistent();
+        for (name, key) in [
+            ("run", crate::DataKey::Run(id)),
+            ("latest", crate::DataKey::Latest(asset.clone())),
+            ("count", crate::DataKey::Count(asset.clone())),
+        ] {
+            assert!(
+                persistent.get_ttl(&key) >= 29 * DAY_IN_LEDGERS,
+                "{name} entry is not extended"
+            );
+        }
+        assert!(env.storage().instance().get_ttl() >= 29 * DAY_IN_LEDGERS);
+    });
+}
+
+#[test]
+fn attaching_evidence_extends_the_run_again() {
+    let (env, registry, asset, _admin, holder, attester) = setup_sac(&ALL_FLAGS);
+    let id = registry.run_sac_test(&attester, &asset, &holder, &10);
+
+    // Twenty days later the run has about ten days left...
+    let start = env.ledger().sequence();
+    env.ledger()
+        .set_sequence_number(start + 20 * DAY_IN_LEDGERS);
+    let left = env.as_contract(&registry.address, || {
+        env.storage().persistent().get_ttl(&crate::DataKey::Run(id))
+    });
+    assert!(left < 11 * DAY_IN_LEDGERS);
+
+    // ...and attaching the evidence writes the run, which extends it.
+    let uri = String::from_str(&env, "https://example.invalid/evidence/ttl.json");
+    registry.attach_evidence(&id, &BytesN::from_array(&env, &[4; 32]), &uri);
+    let after = env.as_contract(&registry.address, || {
+        env.storage().persistent().get_ttl(&crate::DataKey::Run(id))
+    });
+    assert!(after >= 29 * DAY_IN_LEDGERS);
 }
